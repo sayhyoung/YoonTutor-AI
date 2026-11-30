@@ -1,5 +1,5 @@
 /* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StatusBar } from "expo-status-bar";
 import { useFonts } from "expo-font";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
@@ -1029,7 +1029,6 @@ function CallReviewApp({
             inputMode={session.inputMode}
             captionsOn={session.captionsOn}
             voiceState={session.voiceState}
-            heardText={session.heardText}
             typedText={session.typedText}
             hintOpen={session.hintOpen}
             onChangeMode={session.changeInputMode}
@@ -1038,7 +1037,6 @@ function CallReviewApp({
             onChangeText={session.changeTypedText}
             onVoiceAction={session.beginOrStopVoice}
             onSubmitText={session.submitTypedAnswer}
-            onRetryVoice={session.retryVoice}
             onContinueReview={session.continueReview}
             retriesLeft={session.retriesLeft}
             isLastTarget={session.isLastTarget}
@@ -1859,7 +1857,6 @@ type CallScreenProps = {
   inputMode: InputMode;
   captionsOn: boolean;
   voiceState: VoiceState;
-  heardText: string;
   typedText: string;
   hintOpen: boolean;
   onChangeMode: (mode: InputMode) => void;
@@ -1870,9 +1867,8 @@ type CallScreenProps = {
   onToggleChoiceAssist: () => void;
   onVoiceAction: () => void;
   onSubmitText: () => void;
-  onRetryVoice: () => void;
   onContinueReview: () => void;
-  // '이렇게 들었어요'에서 다시 말해도 남는 기회.
+  // 틀린 뒤 남은 기회(힌트 카드에 보여 준다).
   retriesLeft: number;
   isLastTarget: boolean;
   onEnd: () => void;
@@ -1909,8 +1905,42 @@ function reviewGuide(props: CallScreenProps) {
   }
   if (props.inputMode === "text") return isSentence(props.answerEn) ? "빈칸 단어만 써도 좋아요." : "글자로 써도 좋아요.";
   if (props.voiceState === "listening") return "천천히 말해도 괜찮아요.";
-  if (props.voiceState === "review") return "이렇게 들었어요. 맞나요?";
   return isSentence(props.answerEn) ? "잘 듣고 문장 전체를 따라 말해 볼까요?" : "영어로 말해 볼까요?";
+}
+
+// 틀린 답 칸: 정답과 다른 낱말은 주황색 밑줄, 빠진 자리는 주황색 ___로 보여 준다.
+function MyAnswerBox({ feedback, colors, light }: { feedback: ReviewFeedback; colors: CallColors; light: boolean }) {
+  const marks = feedback.marks;
+  const wrongColor = light ? "#C2410C" : "#FDBA74";
+  const wrongWords = marks?.filter((mark) => mark.wrong && !mark.gap).map((mark) => mark.text) ?? [];
+  const gaps = marks?.some((mark) => mark.gap) ?? false;
+  const label = [
+    `내 답, ${feedback.answer}`,
+    wrongWords.length > 0 ? `다른 부분: ${wrongWords.join(" ")}` : null,
+    gaps ? "빠진 낱말이 있어요" : null,
+  ]
+    .filter(Boolean)
+    .join(". ");
+  return (
+    <View style={[styles.reviewAnswerBox, { backgroundColor: colors.surface2 }]} accessible accessibilityLabel={label}>
+      <Text style={[styles.reviewAnswerLabel, { color: colors.ink2 }]}>내 답</Text>
+      <Text style={[styles.reviewAnswerText, { color: colors.ink2 }]}>
+        {marks
+          ? marks.map((mark, index) => (
+              <Fragment key={index}>
+                {index > 0 ? " " : null}
+                <Text style={mark.wrong ? [mark.gap ? styles.gapMark : styles.wrongWord, { color: wrongColor }] : undefined}>{mark.text}</Text>
+              </Fragment>
+            ))
+          : feedback.answer}
+      </Text>
+      {marks && (wrongWords.length > 0 || gaps) ? (
+        <Text style={[styles.reviewAnswerLegend, { color: colors.ink2 }]}>
+          {wrongWords.length > 0 && gaps ? "주황색 부분이 정답과 달라요. ___ 자리에 빠진 말이 있어요." : gaps ? "___ 자리에 빠진 말이 있어요." : "주황색 부분이 정답과 달라요."}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 type TalkChatEntry = TalkLogEntry & { ack?: string };
@@ -2123,7 +2153,9 @@ function CallScreen(props: CallScreenProps) {
           ? "잠깐만요…"
           : isChat
             ? "눌러서 대답하기"
-            : "눌러서 말하기";
+            : feedback?.kind === "hint"
+              ? "눌러서 다시 말하기"
+              : "눌러서 말하기";
   const micBusy = transcribing || preparing || props.turnLoading;
   // 글자로 답을 보내면 키보드를 내려 문제·피드백이 가려지지 않게 한다.
   const submitText = () => {
@@ -2310,18 +2342,6 @@ function CallScreen(props: CallScreenProps) {
           </View>
         ) : null}
 
-        {props.heardText ? (
-          <View style={[styles.heardCard, { backgroundColor: t.actionSoft }]} accessibilityLabel="음성 인식 결과">
-            <Text style={[styles.heardLabel, { color: t.actionInk }]}>이렇게 들었어요</Text>
-            <Text style={[styles.heardText, { color: t.ink }]}>“{props.heardText}”</Text>
-            {!isChat && (
-              <Text style={[styles.heardHelp, { color: t.ink2 }]}>
-                맞으면 보내고, 아니면 다시 말해요. (남은 기회 {props.retriesLeft}번)
-              </Text>
-            )}
-          </View>
-        ) : null}
-
         {feedback?.kind === "correct" && (
           <View style={[styles.reviewFeedbackCard, { backgroundColor: t.okSoft }]} accessibilityLiveRegion="polite" accessibilityLabel="정답">
             <Image source={befly.review.correct} style={styles.reviewFeedbackAvatar} accessible={false} />
@@ -2352,16 +2372,16 @@ function CallScreen(props: CallScreenProps) {
                 <Text style={[styles.reviewFeedbackTitle, { color: t.beflyInk }]}>{feedback.message ?? "다시 말해 볼까요?"}</Text>
               </View>
             </View>
-            <View style={[styles.reviewAnswerBox, { backgroundColor: t.surface2 }]}>
-              <Text style={[styles.reviewAnswerLabel, { color: t.ink2 }]}>내 답</Text>
-              <Text style={[styles.reviewAnswerText, { color: t.ink2 }]}>{feedback.answer}</Text>
-            </View>
+            <MyAnswerBox feedback={feedback} colors={t} light={light} />
             {feedback.hint ? (
               <View style={[styles.reviewAnswerBox, { backgroundColor: t.beflySoft }]}>
                 <Text style={[styles.reviewAnswerLabel, { color: t.beflyInk }]}>힌트</Text>
                 <Text style={[styles.reviewAnswerText, { color: t.ink }]}>{feedback.hint}</Text>
               </View>
             ) : null}
+            <Text style={[styles.retryNote, { color: t.actionInk }]}>
+              {props.inputMode === "text" ? "다시 써 봐요." : "마이크를 눌러 다시 말해 봐요."} (남은 기회 {props.retriesLeft}번)
+            </Text>
           </View>
         )}
 
@@ -2374,10 +2394,7 @@ function CallScreen(props: CallScreenProps) {
                 <Text style={[styles.reviewFeedbackTitle, { color: t.beflyInk }]}>{feedback.message ?? "거의 다 왔어요"}</Text>
               </View>
             </View>
-            <View style={[styles.reviewAnswerBox, { backgroundColor: t.surface2 }]}>
-              <Text style={[styles.reviewAnswerLabel, { color: t.ink2 }]}>내 답</Text>
-              <Text style={[styles.reviewAnswerText, { color: t.ink2 }]}>{feedback.answer}</Text>
-            </View>
+            <MyAnswerBox feedback={feedback} colors={t} light={light} />
             <View style={[styles.reviewAnswerBox, { backgroundColor: t.okSoft }]}>
               <Text style={[styles.reviewAnswerLabel, { color: t.okInk }]}>이렇게 말해요</Text>
               <Text style={[styles.reviewAnswerText, { color: t.ink }]}>{props.answerEn}</Text>
@@ -2451,15 +2468,6 @@ function CallScreen(props: CallScreenProps) {
             </Text>
             <Pressable accessibilityRole="button" onPress={props.onContinueReview} style={({ pressed }) => [styles.confirmPrimary, styles.revealNext, { backgroundColor: t.action }, pressed && styles.buttonPressed]}>
               <Text style={styles.confirmPrimaryText}>바로 다음으로</Text>
-            </Pressable>
-          </View>
-        ) : props.inputMode === "voice" && props.voiceState === "review" ? (
-          <View style={styles.confirmActions}>
-            <Pressable accessibilityRole="button" onPress={props.onRetryVoice} style={({ pressed }) => [styles.confirmSecondary, light && lightCallStyles.utilityButton, pressed && styles.buttonPressed]}>
-              <Text style={[styles.confirmSecondaryText, light && lightCallStyles.strongText]}>다시 말하기</Text>
-            </Pressable>
-            <Pressable accessibilityRole="button" onPress={props.onVoiceAction} style={({ pressed }) => [styles.confirmPrimary, { backgroundColor: t.action }, pressed && styles.buttonPressed]}>
-              <Text style={styles.confirmPrimaryText}>이대로 보내기</Text>
             </Pressable>
           </View>
         ) : props.inputMode === "voice" ? (
@@ -2726,7 +2734,6 @@ const styles = StyleSheet.create({
   guideText: { flex: 1, color: color.inkInverse, fontSize: 16, lineHeight: 23, fontWeight: "500" },
   listeningRow: { alignItems: "center", gap: 8, paddingVertical: 8 },
   listeningText: { fontSize: 15, fontWeight: "700" },
-  heardHelp: { fontSize: 13, lineHeight: 19 },
   callStatusRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   callLiveDot: { width: 7, height: 7, borderRadius: 4 },
   callHeaderAvatarCompact: { width: 36, height: 36 },
@@ -2746,6 +2753,10 @@ const styles = StyleSheet.create({
   reviewAnswerBox: { borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10, gap: 2 },
   reviewAnswerLabel: { fontSize: 12, fontWeight: "700" },
   reviewAnswerText: { fontFamily: font.englishBold, fontSize: 17, lineHeight: 23 },
+  reviewAnswerLegend: { fontSize: 12, lineHeight: 17, marginTop: 2 },
+  wrongWord: { textDecorationLine: "underline" },
+  gapMark: { fontWeight: "800" },
+  retryNote: { fontSize: 14, lineHeight: 20, fontWeight: "700", textAlign: "center" },
   meaningToggleText: { color: color.inkInverse, fontSize: 12, fontWeight: "600" },
   dockedHintPanel: { marginHorizontal: 20, marginBottom: 10, borderRadius: 22, maxHeight: "45%" },
   panelClose: { marginLeft: "auto", width: 44, height: 44, alignItems: "center", justifyContent: "center" },
@@ -3083,9 +3094,6 @@ const styles = StyleSheet.create({
   stopTalkButton: { minHeight: 44, alignSelf: "flex-start", justifyContent: "center", paddingHorizontal: space.sm },
   stopTalkButtonText: { color: color.mutedInverse, fontSize: 13, fontWeight: "700", textDecorationLine: "underline" },
   idleStopText: { color: color.mutedInverse, fontSize: 11, lineHeight: 17, paddingHorizontal: space.sm },
-  heardCard: { backgroundColor: color.primarySoft, borderRadius: radius.md, padding: space.md, gap: space.sm },
-  heardLabel: { color: color.primaryStrong, fontSize: 12, fontWeight: "800" },
-  heardText: { color: color.ink, fontFamily: font.englishBold, fontSize: 20, fontWeight: "700" },
   retryButton: { alignSelf: "flex-start", paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: radius.pill, backgroundColor: color.surface },
   retryButtonText: { color: color.primaryStrong, fontSize: 13, fontWeight: "800" },
   callDock: { paddingHorizontal: space.lg, paddingTop: space.sm + 4, paddingBottom: space.sm + 4, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.lineInverse, backgroundColor: color.call },
@@ -3148,9 +3156,6 @@ const styles = StyleSheet.create({
   topEndButton: { minWidth: 44, height: 44, borderRadius: radius.pill, backgroundColor: color.danger, flexDirection: "row", gap: 6, alignItems: "center", justifyContent: "center", paddingHorizontal: 14 },
   topEndButtonText: { color: color.accentInk, fontSize: 13, fontWeight: "800" },
   dockAuxButton: { width: 48, height: 48, borderRadius: radius.pill, backgroundColor: color.callRaised, alignItems: "center", justifyContent: "center" },
-  confirmActions: { flexDirection: "row", gap: space.sm },
-  confirmSecondary: { flex: 1, minHeight: 50, borderRadius: radius.md, backgroundColor: color.callRaised, borderWidth: 1, borderColor: color.lineInverse, alignItems: "center", justifyContent: "center" },
-  confirmSecondaryText: { color: color.inkInverse, fontSize: 15, fontWeight: "800" },
   confirmPrimary: { flex: 1, minHeight: 50, borderRadius: radius.md, backgroundColor: color.primary, alignItems: "center", justifyContent: "center" },
   confirmPrimaryText: { color: color.accentInk, fontSize: 15, fontWeight: "800" },
   idleNotice: { gap: 8, borderRadius: 20, paddingHorizontal: 18, paddingVertical: 16 },

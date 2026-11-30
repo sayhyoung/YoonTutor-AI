@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { CallPhase, CallPlan, ConversationTurn, InputMode } from "@yoon-call/shared";
+import type { AnswerMark, CallPhase, CallPlan, ConversationTurn, InputMode } from "@yoon-call/shared";
 import {
   alternativeAnswerMessage,
   BAD_WORDS_FEEDBACK,
@@ -13,9 +13,11 @@ import {
   isCloseMiss,
   isNearSpelling,
   isSentence,
+  markAnswerWords,
   MAX_REVIEW_ATTEMPTS,
   reviewHint,
   speechHintsFor,
+  tidyHeardWord,
 } from "@yoon-call/shared";
 
 import {
@@ -27,11 +29,12 @@ import {
   isConnectionError,
 } from "./callReviewApi";
 
-export type VoiceState = "idle" | "preparing" | "listening" | "transcribing" | "review";
+export type VoiceState = "idle" | "preparing" | "listening" | "transcribing";
 export type FinishReason = "completed" | "stopped" | "no-response";
 // correct: 맞힘(다음 표현으로) / hint: 아직 기회가 남음(힌트를 보고 다시 말함) / retry: 3번째 오답(정답 공개).
 // message: 카드 제목 멘트(매번 다르게 고른다). hint: 힌트 문장(뜻은 맞는 다른 답이면 없음).
-export type ReviewFeedback = { kind: "correct" | "hint" | "retry"; answer: string; message?: string; hint?: string };
+// marks: 틀린 답에서 정답과 다른 낱말·빠진 자리 표시(내 답 칸에 색으로 보여 준다).
+export type ReviewFeedback = { kind: "correct" | "hint" | "retry"; answer: string; message?: string; hint?: string; marks?: AnswerMark[] };
 // correct: 한 번에 맞힘 / hinted: 힌트 받고 맞힘 / retry: 끝내 못 맞힘.
 export type ReviewOutcome = "correct" | "hinted" | "retry";
 
@@ -161,7 +164,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
   const [targetIndex, setTargetIndex] = useState(0);
   const [voiceState, setVoiceState] = useState<VoiceState>("idle");
   const [voiceError, setVoiceError] = useState<string | null>(null);
-  const [heardText, setHeardText] = useState("");
   const [typedText, setTypedText] = useState("");
   const [hintOpen, setHintOpen] = useState(false);
   const [freeTalkTurnIndex, setFreeTalkTurnIndex] = useState(0);
@@ -332,7 +334,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
     setTargetIndex(0);
     setVoiceState("idle");
     setVoiceError(null);
-    setHeardText("");
     setTypedText("");
     setHintOpen(false);
     setFreeTalkTurnIndex(0);
@@ -392,7 +393,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
 
   async function startListening() {
     setVoiceError(null);
-    setHeardText("");
     // 다시 말하기 시작하면 앞 답의 피드백 카드는 닫는다(힌트는 문제 칸에 남긴다).
     if (phase === "review" && reviewFeedback && reviewFeedback.kind !== "correct") {
       const hint = reviewFeedback.kind === "hint" ? reviewFeedback.hint : undefined;
@@ -416,7 +416,7 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
   }
 
   async function finishListening() {
-    // The choices panel would cover the "이렇게 들었어" card.
+    // 답변 선택지 창이 열려 있으면 결과·피드백을 가린다.
     setChoiceAssistOpen(false);
     if (!services.voice) {
       if (phase === "free-talk") {
@@ -434,7 +434,8 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
       const heard = uri ? (await services.voice.transcribe(uri, listeningHints())).trim() : "";
       if (current !== generation.current) return;
       // 단어 문항에서 정답과 소리만 같은 단어로 적혔으면(pear → Pair) 정답으로 본다.
-      const text = phase === "review" && target ? heardAsAnswer(heard, target.answerEn) : heard;
+      // 단어 문항은 인식기가 붙인 첫 글자 대문자·끝 마침표를 뺀다(내 답 칸에 "bread"로 보이게).
+      const text = phase === "review" && target ? tidyHeardWord(heardAsAnswer(heard, target.answerEn), target.answerEn) : heard;
       if (!text) {
         setVoiceState("idle");
         setVoiceError("잘 들리지 않았어요. 한 번 더 말해 볼까요?");
@@ -444,16 +445,10 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
         warnBadWords();
         return;
       }
-      // 짧은 대화는 들은 말을 확인하지 않고 바로 대답으로 보내 다음 질문으로 넘어간다.
-      // 복습 문항도 들은 말이 정답이면 바로 채점한다. 틀렸을 때만 잘못 들었을 수 있으니 확인을 받는다.
-      // 마지막 기회(세 번째)는 다시 말해도 정답 공개로 이어지므로 확인 없이 바로 채점한다.
-      const lastTry = (wrongCounts.current[targetIndex] ?? 0) + 1 >= MAX_REVIEW_ATTEMPTS;
-      if (phase === "free-talk" || (target && (gradeReviewAnswer(text, target.answerEn) !== "wrong" || lastTry))) {
-        submitAnswer(text);
-        return;
-      }
-      setHeardText(text);
-      setVoiceState("review");
+      // 들은 말은 확인을 받지 않고 바로 보낸다. 짧은 대화는 다음 질문으로, 복습은 바로 채점한다.
+      // 복습에서 틀리면 내 답의 틀린 곳을 보여 주고 다시 말하게 한다(팀 의견, 2026-11-30: '이대로 보내기 /
+      // 다시 말하기' 확인 단계가 헷갈렸다). 세 번 틀리면 정답을 보여 주고 다음 표현으로 넘어간다.
+      submitAnswer(text);
     } catch (error) {
       console.warn("[voice] 음성 인식 실패", error);
       if (current !== generation.current) return;
@@ -479,11 +474,7 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
       void startListening();
       return;
     }
-    if (voiceState === "listening") {
-      void finishListening();
-      return;
-    }
-    if (voiceState === "review") submitAnswer(heardText);
+    if (voiceState === "listening") void finishListening();
   }
 
   function submitTypedAnswer() {
@@ -514,7 +505,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
 
   // 욕설·나쁜 말: 채점하지 않고(틀린 횟수에도 넣지 않음) 기록에도 남기지 않은 채 주의만 준다.
   function warnBadWords() {
-    setHeardText("");
     setTypedText("");
     setVoiceState("idle");
     setVoiceError(BAD_WORDS_FEEDBACK);
@@ -527,7 +517,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
       return;
     }
     setHintOpen(false);
-    setHeardText("");
     setTypedText("");
     setVoiceState("idle");
     setVoiceError(null);
@@ -551,31 +540,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
       autoNext.current = null;
       if (current === generation.current) continueReview();
     }, ms);
-  }
-
-  // '이렇게 들었어요'에서 보내지 않고 다시 말하기를 눌러도 한 번 시도한 걸로 센다(팀 의견, 2026-11-27:
-  // 보내지 않고 계속 다시 녹음하면 같은 문항이 끝나지 않았다). 세 번째면 정답을 보여 주고 넘어간다.
-  // 정답을 보여 줬으면 true(다시 녹음하지 않는다).
-  function countRerecordedTry(heard: string): boolean {
-    if (!target || reviewOutcomes[targetIndex]) return false;
-    const index = targetIndex;
-    setReviewAttempts((attempts) => ({ ...attempts, [index]: [...(attempts[index] ?? []), heard] }));
-    const tries = (wrongCounts.current[index] ?? 0) + 1;
-    wrongCounts.current[index] = tries;
-    helped.current[index] = true;
-    if (tries >= MAX_REVIEW_ATTEMPTS) {
-      setHeardText("");
-      setVoiceState("idle");
-      lastRetryMessage.current = pickRetryMessage(lastRetryMessage.current, Math.random, isCloseMiss(heard, target.answerEn));
-      setReviewFeedback({ kind: "retry", answer: heard, message: lastRetryMessage.current });
-      setReviewOutcomes((outcomes) => (outcomes[index] ? outcomes : { ...outcomes, [index]: "retry" }));
-      setCoachLine("괜찮아요. 같이 다시 볼까요?");
-      scheduleNext(REVEAL_NEXT_MS);
-      return true;
-    }
-    // 보냈을 때와 같은 힌트를 문제 칸에 보여 주고 다시 말하게 한다.
-    setCarriedHint(reviewHint(target.answerEn, tries === 1 ? 1 : 2, "speak"));
-    return false;
   }
 
   // 복습 답 판정: 규칙 채점 → (틀리면) 뜻이 맞는 다른 답인지 AI 판정 → 1·2번째 오답은 힌트, 3번째 오답은 정답 공개.
@@ -606,6 +570,8 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
     const compareTo = typedSentence && !value.trim().includes(" ") ? blankAnswerTarget(target.answerEn) : target.answerEn;
     const near = isCloseMiss(value, compareTo);
     const misspelled = isNearSpelling(value, compareTo);
+    // 틀렸을 때 내 답에서 정답과 다른 낱말·빠진 자리.
+    const marks = () => markAnswerWords(value, compareTo);
     if (grade !== "wrong") {
       const hinted = !decided && ((wrongCounts.current[index] ?? 0) > 0 || helped.current[index] === true);
       const message = hinted
@@ -635,7 +601,7 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
 
     // 정답을 이미 알려 준 뒤 다시 말해 본 답은 결과를 바꾸지 않고 정답만 다시 보여 준다.
     if (decided) {
-      finish(decided, { kind: "retry", answer: value, message: remember(pickRetryMessage(lastRetryMessage.current, Math.random, near)) }, "괜찮아요. 같이 다시 볼까요?");
+      finish(decided, { kind: "retry", answer: value, marks: marks(), message: remember(pickRetryMessage(lastRetryMessage.current, Math.random, near)) }, "괜찮아요. 같이 다시 볼까요?");
       return;
     }
 
@@ -675,13 +641,14 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
     const wrong = (wrongCounts.current[index] ?? 0) + 1;
     wrongCounts.current[index] = wrong;
     if (wrong >= MAX_REVIEW_ATTEMPTS) {
-      finish("retry", { kind: "retry", answer: value, message: remember(pickRetryMessage(lastRetryMessage.current, Math.random, near)) }, "괜찮아요. 같이 다시 볼까요?");
+      finish("retry", { kind: "retry", answer: value, marks: marks(), message: remember(pickRetryMessage(lastRetryMessage.current, Math.random, near)) }, "괜찮아요. 같이 다시 볼까요?");
       return;
     }
     helped.current[index] = true;
     setReviewFeedback({
       kind: "hint",
       answer: value,
+      marks: marks(),
       message: misspelled ? remember("철자가 조금 달라요") : remember(pickRetryMessage(lastRetryMessage.current, Math.random, near)),
       hint: reviewHint(target.answerEn, wrong === 1 ? 1 : 2, inputMode === "text" ? "type" : "speak"),
     });
@@ -727,7 +694,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
     captionsOn,
     voiceState,
     voiceError,
-    heardText,
     typedText,
     hintOpen,
     conversationReplies: conversationTurns.map((turn) => turn.answer),
@@ -771,7 +737,6 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
       setInputMode(mode);
       setVoiceState("idle");
       setVoiceError(null);
-      setHeardText("");
     },
     toggleCaptions: () => setCaptionsOn((current) => !current),
     toggleHint: () => setHintOpen((current) => !current),
@@ -780,12 +745,8 @@ export function useCallSession(plan: CallPlan, services: SessionServices = {}) {
     beginOrStopVoice,
     submitTypedAnswer,
     continueReview,
-    retryVoice: () => {
-      if (phase === "review" && voiceState === "review" && heardText.trim() && countRerecordedTry(heardText)) return;
-      void startListening();
-    },
-    // '이렇게 들었어요'에서 다시 말하기를 눌러도 남는 기회(이번 것을 센 뒤).
-    retriesLeft: target ? Math.max(0, MAX_REVIEW_ATTEMPTS - (wrongCounts.current[targetIndex] ?? 0) - 1) : 0,
+    // 틀린 뒤 남은 기회(세 번째 오답이면 정답을 보여 주고 넘어간다).
+    retriesLeft: target ? Math.max(0, MAX_REVIEW_ATTEMPTS - (wrongCounts.current[targetIndex] ?? 0)) : 0,
     chooseAnswer: submitAnswer,
     toggleChoiceAssist: () => setChoiceAssistOpen((current) => !current),
     endCall: () => {

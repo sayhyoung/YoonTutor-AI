@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { alternativeAnswerMessage, containsBadWords, heardAsAnswer, speechHintsFor, buildCallPlanFromLearningItems, gradeSentenceTyped, isCloseMiss, isNearSpelling, sentenceBlanks, buildTemplateFreeTalk, FREE_TALK_TURNS, gradeReviewAnswer, kstToIso, reviewHint, selectCallItems, type LearningHistoryItem, type PracticeRecord } from "./index.ts";
+import { alternativeAnswerMessage, containsBadWords, heardAsAnswer, speechHintsFor, buildCallPlanFromLearningItems, gradeSentenceTyped, isCloseMiss, isNearSpelling, sentenceBlanks, buildTemplateFreeTalk, FREE_TALK_TURNS, gradeReviewAnswer, kstToIso, markAnswerWords, reviewHint, selectCallItems, tidyHeardWord, type LearningHistoryItem, type PracticeRecord } from "./index.ts";
 
 function item(answerEn: string, sourceType: "word" | "sentence", studiedAt: string): LearningHistoryItem {
   return {
@@ -375,5 +375,43 @@ describe("heardAsAnswer", () => {
     assert.equal(heardAsAnswer("Pair.", "pair"), "Pair.");
     assert.equal(heardAsAnswer("I see.", "sea"), "I see.");
     assert.equal(heardAsAnswer("Flower.", "I like flour."), "Flower.");
+  });
+});
+
+describe("markAnswerWords", () => {
+  const show = (answer: string, expected: string) =>
+    markAnswerWords(answer, expected)
+      .map((mark) => (mark.wrong ? `[${mark.text}]` : mark.text))
+      .join(" ");
+
+  it("marks the words that are not in the answer", () => {
+    assert.equal(show("I like hats.", "I like cats."), "I like [hats.]");
+    assert.equal(show("bed", "bread"), "[bed]");
+  });
+
+  it("shows a gap where words were left out, without telling the word", () => {
+    assert.equal(show("I am good at drawing.", "I'm good at drawing pictures."), "I am good at drawing. [___]");
+    assert.equal(show("She two brothers.", "She has two brothers."), "She [___] two brothers.");
+  });
+
+  it("treats contractions and fillers as fine", () => {
+    assert.equal(show("um He's from Japan.", "He is from China."), "um He's from [Japan.]");
+  });
+
+  it("compares with the closest of several answers", () => {
+    assert.equal(show("Hello there", "Hi./Hello."), "Hello [there]");
+  });
+});
+
+describe("tidyHeardWord", () => {
+  it("drops the capital letter and the final period speech recognition adds to a word", () => {
+    assert.equal(tidyHeardWord("Bread.", "bed"), "bread");
+    assert.equal(tidyHeardWord("Home work!", "homework"), "home work");
+  });
+
+  it("keeps capitals the answer or the word I needs, and leaves sentences alone", () => {
+    assert.equal(tidyHeardWord("Sunday.", "Monday"), "Sunday");
+    assert.equal(tidyHeardWord("I'm fine.", "fine"), "I'm fine");
+    assert.equal(tidyHeardWord("He is from Japan.", "He is from China."), "He is from Japan.");
   });
 });

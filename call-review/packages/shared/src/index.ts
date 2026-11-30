@@ -514,6 +514,62 @@ export function isCloseMiss(answer: string, expected: string): boolean {
   return want.filter((word) => have.has(word)).length / want.length >= 0.6;
 }
 
+// 틀린 답에서 고칠 곳 표시. 내 답 낱말 중 정답에 없거나 순서가 어긋난 것은 wrong,
+// 정답 낱말이 빠진 자리(그 자리에 다른 말도 하지 않은 곳)는 gap(___)으로 넣는다. 빠진 낱말 자체는 알려 주지 않는다.
+export type AnswerMark = { text: string; wrong: boolean; gap?: boolean };
+
+export function markAnswerWords(answer: string, expected: string): AnswerMark[] {
+  const tokens = plainText(answer).trim().split(/\s+/).filter(Boolean);
+  const have = tokens.flatMap((token, index) => repeatWords(token).map((word) => ({ word, index })));
+  let best: { marks: AnswerMark[]; matched: number; misses: number } | null = null;
+  for (const option of expectedOptions(expected)) {
+    const want = repeatWords(option);
+    // 최장 공통 부분열로 정답 순서대로 맞게 말한 낱말을 찾는다.
+    const table = Array.from({ length: want.length + 1 }, () => new Array<number>(have.length + 1).fill(0));
+    for (let i = want.length - 1; i >= 0; i -= 1) {
+      for (let j = have.length - 1; j >= 0; j -= 1) {
+        table[i]![j] = want[i] === have[j]!.word ? table[i + 1]![j + 1]! + 1 : Math.max(table[i + 1]![j]!, table[i]![j + 1]!);
+      }
+    }
+    const matched = new Set<number>();
+    const gaps = new Set<number>();
+    let skipped = false;
+    let extra = false;
+    const closeSegment = (beforeToken: number) => {
+      if (skipped && !extra) gaps.add(beforeToken);
+      skipped = false;
+      extra = false;
+    };
+    for (let i = 0, j = 0; i < want.length || j < have.length; ) {
+      if (i < want.length && j < have.length && want[i] === have[j]!.word) {
+        closeSegment(have[j]!.index);
+        matched.add(j);
+        i += 1;
+        j += 1;
+      } else if (j < have.length && (i >= want.length || table[i]![j + 1]! >= table[i + 1]![j]!)) {
+        extra = true;
+        j += 1;
+      } else {
+        skipped = true;
+        i += 1;
+      }
+    }
+    closeSegment(tokens.length);
+    const wrongTokens = new Set(have.filter((_, position) => !matched.has(position)).map(({ index }) => index));
+    const marks: AnswerMark[] = [];
+    tokens.forEach((text, index) => {
+      if (gaps.has(index)) marks.push({ text: "___", wrong: true, gap: true });
+      marks.push({ text, wrong: wrongTokens.has(index) });
+    });
+    if (gaps.has(tokens.length)) marks.push({ text: "___", wrong: true, gap: true });
+    const misses = wrongTokens.size + gaps.size;
+    if (!best || matched.size > best.matched || (matched.size === best.matched && misses < best.misses)) {
+      best = { marks, matched: matched.size, misses };
+    }
+  }
+  return best?.marks ?? tokens.map((text) => ({ text, wrong: true }));
+}
+
 // 문장 문항을 글자로 답할 때는 빈칸 단어만 써도 된다(문장 전체를 써도 된다).
 export function blankAnswerTarget(answerEn: string): string {
   return sentenceBlanks(answerEn).blanks.join(" ");
@@ -578,6 +634,16 @@ export function heardAsAnswer(heard: string, answerEn: string): string {
     if (want && want !== said && HOMOPHONES.get(want)?.has(said)) return option.trim();
   }
   return heard;
+}
+
+// 단어 문항에서 음성 인식이 붙인 문장 꼴(첫 글자 대문자, 끝 마침표)을 걷어 낸다: "Bread." → "bread".
+// 정답이 대문자로 시작하면(Monday, Korea) 첫 글자는 그대로 둔다. 내 답이 I로 시작해도 그대로 둔다.
+export function tidyHeardWord(heard: string, answerEn: string): string {
+  if (isSentence(answerEn)) return heard;
+  const text = heard.trim().replace(/[\s.!?。]+$/, "");
+  const answerStartsLower = /^[^A-Za-z]*[a-z]/.test(answerEn.trim());
+  if (!answerStartsLower || /^I(?:\b|')/.test(text)) return text;
+  return text.replace(/^([^A-Za-z]*)([A-Z])/, (_, head: string, letter: string) => head + letter.toLowerCase());
 }
 
 export function gradeSentenceTyped(answer: string, answerEn: string): ReviewGrade {
