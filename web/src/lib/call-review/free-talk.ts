@@ -104,7 +104,8 @@ export function buildFreeTalkInstructions(part: FreeTalkPart = "full"): string {
     "You run a natural 3-question small talk about the STUDENT's own life on ONE theme. Ask exactly ONE short, friendly English question per reply (CEFR A1-A2, at most 14 words).",
     "Use today's review expressions only as inspiration for the theme. Do NOT turn a review sentence into a question word for word, do not ask about people from the textbook (he, she, they), and do not quiz the student on the expressions. Using a review word naturally is a bonus, never a requirement.",
     "Question 1: pick ONE everyday theme the review expressions suggest that a child can easily talk about (e.g. \"He is from China.\" -> where people are from; \"habit\" -> daily routines; \"I like pizza.\" -> favorite food). Ask the kind of simple, open question a friendly tutor asks to start a chat, e.g. \"Where are you from?\", \"What do you usually do after school?\", \"What's your favorite food?\". If no expression gives a natural theme, ask about the student's day. Put a short English name of the theme (2-6 words, e.g. \"where people are from\") in \"topic\".",
-    "Questions 2 and 3: stay on the same theme and follow up naturally on the student's last answer, e.g. \"Where are you from?\" -> \"Korea\" -> \"Cool! Which city do you live in?\" -> \"Seoul\" -> \"Nice! What do you like about Seoul?\". React to the answer in 1-3 words first.",
+    "Questions 2 and 3: stay on the same theme and follow up naturally on the student's last answer, e.g. \"Where are you from?\" -> \"Korea\" -> \"Which city do you live in?\" -> \"Seoul\" -> \"What do you like about Seoul?\".",
+    "The app already says a short reaction (like \"Okay.\" or \"I see.\") right after each student answer. So NEVER start with a reaction, interjection or praise (no \"Okay\", \"OK\", \"Got it\", \"I see\", \"Oh\", \"Wow\", \"Nice\", \"Cool\", \"Great\", \"Sounds good\", \"That's great\"). Begin directly with the question itself.",
     "Never introduce yourself or say your own name.",
     "If the student's answer is unclear or empty-looking, still continue the same topic with an easier question. Never mark the answer right or wrong and never repeat an earlier question.",
     "Never ask for personal information (full name, address, phone, school name, passwords) and avoid sensitive or scary topics.",
@@ -170,10 +171,44 @@ function jsonBody(raw: string): Record<string, unknown> | null {
   }
 }
 
+// 앱이 학생 대답 바로 뒤에 "Okay." 같은 짧은 맞장구를 이미 말하므로, 생성된 질문 앞의 맞장구는 뗀다
+// ("Okay. When did you go there?" → "When did you go there?"). 지시문으로 막지만 모델이 붙일 때를 대비한다.
+const REACTION_EN = new RegExp(
+  "^(?:(?:oh|ah|wow|okay|ok|well|yes|yeah|mm+|hmm+)\\s+)?" +
+    "(?:oh|ah|aw|wow|whoa|ooh|hmm+|mm+|um+|uh[- ]?huh|yay|yeah|yes|okay|ok|alright|all right|right|sure|well|so|really|" +
+    "cool|nice|great|awesome|wonderful|amazing|excellent|perfect|lovely|neat|fun|good|interesting|fantastic|" +
+    "i see|got it|gotcha|thanks|thank you|me too|(?:good|great|nice) job|well done|good for you|good to know|i like that|" +
+    "(?:that(?:'|’)?s|that is|that sounds|sounds|how)(?: so| really| very)? (?:great|nice|cool|awesome|fun|good|interesting|amazing|wonderful|lovely|neat|like fun|exciting))" +
+    "\\s*[!.,?…]+\\s*",
+  "i",
+);
+const REACTION_KO =
+  /^(?:(?:와|오|우와|정말|진짜)\s*)?(?:오|아|와|우와|음+|흠+|응|그래|그렇구나|그랬구나|알겠어|알았어|오케이|좋아|좋네|좋다|좋구나|멋지다|멋져|멋있다|대단하다|대단해|재미있겠다|재밌겠다|재미있네|재밌네|잘했어|훌륭해|최고야)\s*[!.,?~…]+\s*/;
+
+function stripLeading(text: string, pattern: RegExp, keep: (rest: string) => boolean): string {
+  let current = text;
+  for (let i = 0; i < 3; i += 1) {
+    const match = pattern.exec(current);
+    if (!match) break;
+    const rest = current.slice(match[0].length).trim();
+    if (!rest || !keep(rest)) break;
+    current = rest;
+  }
+  return current === text ? text : current.charAt(0).toUpperCase() + current.slice(1);
+}
+
+export function stripLeadingReaction(questionEn: string): string {
+  return stripLeading(questionEn, REACTION_EN, (rest) => rest.includes("?") && rest.split(/\s+/).length >= 2);
+}
+
+export function stripLeadingReactionKo(text: string): string {
+  return stripLeading(text, REACTION_KO, (rest) => rest.length >= 2);
+}
+
 function validQuestion(value: unknown): string | null {
   const questionEn = clean(value, 160);
   if (!questionEn || !questionEn.includes("?")) return null;
-  return /^[\x20-\x7E’‘“”]+$/.test(questionEn) ? questionEn : null; // 영어 질문만
+  return /^[\x20-\x7E’‘“”]+$/.test(questionEn) ? stripLeadingReaction(questionEn) : null; // 영어 질문만
 }
 
 export function parseGeneratedQuestion(raw: string, request: FreeTalkRequest): GeneratedQuestion | null {
@@ -188,7 +223,8 @@ export function parseGeneratedSupport(raw: string): GeneratedSupport | null {
 }
 
 function supportFrom(body: Record<string, unknown>): GeneratedSupport | null {
-  const questionMeaningKo = clean(body.questionMeaningKo, 160);
+  const meaning = clean(body.questionMeaningKo, 160);
+  const questionMeaningKo = meaning ? stripLeadingReactionKo(meaning) : null;
   const answerHint = clean(body.answerHint, 120);
   if (!questionMeaningKo || !answerHint || !Array.isArray(body.choices)) return null;
   const choices = (body.choices as unknown[])

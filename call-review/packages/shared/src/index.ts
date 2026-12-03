@@ -795,26 +795,27 @@ export function buildTemplateFreeTalk(targets: LearningTarget[]): FreeTalkPlan {
         ["I was a little tired.", "조금 피곤했어."],
       ]);
 
+  // 앱이 학생 대답 뒤에 "Okay." 같은 맞장구를 먼저 말하므로, 후속 질문은 맞장구 없이 바로 묻는다.
   const followUps: ConversationTurn[] = topic
     ? [
-        turn("talk-2", expression, "Nice! Can you tell me more about that?", "좋아! 그것에 대해 조금 더 말해 줄래?", "I like…나 It is…로 한 문장 더 말해 봐요.", [
+        turn("talk-2", expression, "Can you tell me more about that?", "그것에 대해 조금 더 말해 줄래?", "I like…나 It is…로 한 문장 더 말해 봐요.", [
           ["I like it a lot.", "나는 그게 정말 좋아."],
           ["It is fun.", "재미있어."],
           ["I'm not sure.", "잘 모르겠어."],
         ]),
-        turn("talk-3", expression, "Great! Why do you think so?", "멋져! 왜 그렇게 생각해?", "Because…로 시작해 봐요.", [
+        turn("talk-3", expression, "Why do you think so?", "왜 그렇게 생각해?", "Because…로 시작해 봐요.", [
           ["Because it is fun.", "재미있으니까."],
           ["Because I like it.", "좋아하니까."],
           ["I don't know.", "모르겠어."],
         ]),
       ]
     : [
-        turn("talk-2", expression, "I see! What did you do after school?", "그렇구나! 학교 끝나고 뭐 했어?", "I played…나 I went to…로 말해 봐요.", [
+        turn("talk-2", expression, "What did you do after school?", "학교 끝나고 뭐 했어?", "I played…나 I went to…로 말해 봐요.", [
           ["I played games.", "게임을 했어."],
           ["I went to an academy.", "학원에 갔어."],
           ["I did my homework.", "숙제를 했어."],
         ]),
-        turn("talk-3", expression, "Sounds good! What do you want to do this weekend?", "좋네! 이번 주말에는 뭐 하고 싶어?", "I want to…로 시작해 봐요.", [
+        turn("talk-3", expression, "What do you want to do this weekend?", "이번 주말에는 뭐 하고 싶어?", "I want to…로 시작해 봐요.", [
           ["I want to go to the park.", "공원에 가고 싶어."],
           ["I want to watch a movie.", "영화를 보고 싶어."],
           ["I want to sleep a lot.", "푹 자고 싶어."],
