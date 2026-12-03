@@ -2,14 +2,14 @@
   "expo": {
     "name": "윤선생 AI 전화관리",
     "slug": "yoon-ai-call-review",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon/icon.png",
     "scheme": "yooncall",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.yoonsaeng.aicallreview",
+      "bundleIdentifier": "com.yoons.aicallreview",
       "icon": {
         "light": "./assets/icon/icon.png",
         "dark": "./assets/icon/icon-dark.png",
@@ -17,7 +17,7 @@
       }
     },
     "android": {
-      "package": "com.yoonsaeng.aicallreview",
+      "package": "com.yoons.aicallreview",
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon/adaptive-foreground.png",
         "monochromeImage": "./assets/icon/monochrome.png",
@@ -25,11 +25,19 @@
       },
       "permissions": [
         "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.MODIFY_AUDIO_SETTINGS"
+      ],
+      "googleServicesFile": "./google-services.json",
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.USE_BIOMETRIC",
+        "android.permission.USE_FINGERPRINT",
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
-      "googleServicesFile": "./google-services.json"
+      "versionCode": 4
     },
     "web": {
       "favicon": "./assets/icon/web-favicon.png"
@@ -46,7 +54,9 @@
       [
         "expo-audio",
         {
-          "microphonePermission": "베플리 선생님과 영어로 말하려면 마이크가 필요해요. 녹음한 소리는 글자로 바꾼 뒤 저장하지 않아요."
+          "microphonePermission": "베플리 선생님과 영어로 말하려면 마이크가 필요해요. 녹음한 소리는 글자로 바꾼 뒤 저장하지 않아요.",
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
         }
       ],
       [

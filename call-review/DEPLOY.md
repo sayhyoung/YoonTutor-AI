@@ -61,7 +61,7 @@ gcloud scheduler jobs create http call-review-dispatch \
 
 ## 5. 학생 앱(Expo/EAS)
 
-1. 서버 푸시는 FCM 직접 연동이다. Android는 `apps/mobile/google-services.json`(Firebase 앱 `com.yoonsaeng.aicallreview`)로 FCM 기기 토큰을 받는다. 설정 파일은 네이티브 리소스라 바꾸면 앱을 다시 빌드한다. 토큰을 못 받으면 앱은 기기 자체 알림(매주 반복 예약)을 쓴다.
+1. 서버 푸시는 FCM 직접 연동이다. Android는 `apps/mobile/google-services.json`(Firebase 앱 `com.yoons.aicallreview`(스토어용; 예전 `com.yoonsaeng.aicallreview`도 같은 파일에 남아 있음))로 FCM 기기 토큰을 받는다. 설정 파일은 네이티브 리소스라 바꾸면 앱을 다시 빌드한다. 토큰을 못 받으면 앱은 기기 자체 알림(매주 반복 예약)을 쓴다.
 2. 빌드 환경변수 `EXPO_PUBLIC_CALL_REVIEW_API_BASE_URL`을 운영 BFF 주소로 설정(`eas.json`의 각 build profile `env`).
 3. `npx eas build --profile preview --platform all`로 내부 배포 빌드 → 실제 기기에서 마이크·푸시·전화 알림 확인.
 4. iOS는 Apple 개발자 계정과 APNs 키를 Firebase에 연결한 뒤 서버 푸시를 붙인다(그 전에는 기기 자체 알림).
